@@ -213,7 +213,7 @@ pub fn pal_add_array(encryption_key: String, ciphertext_data: HashMap<String, St
     }
 
     let mut enc_total: Option<Ciphertext> = None;
-    for (_, ct_data) in ciphertext_data.iter() {
+    for ct_data in ciphertext_data.values() {
         let ciphertext = parse_ciphertext(ct_data, ek.nn(), "ciphertext data")?;
         match enc_total {
             Some(curr_total) => enc_total = Some(add_ciphertexts(&ek, &curr_total, &ciphertext)?),
@@ -333,7 +333,7 @@ mod tests {
     #[ignore]
     fn show_keys() -> Result<(), String> {
         let keys = pal_generate_keys()?;
-        return Err(format!("{:?}", keys));
+        Err(format!("{:?}", keys))
     }
 
     #[test]

@@ -235,13 +235,18 @@ fn add_ciphertexts(ek: &EncryptionKey, ciphertext1: &Ciphertext, ciphertext2: &C
 pub fn pal_multiply(encryption_key: String, ct_data: String, factor: i64) -> Result<String, String> {
     let ek = validate_encryption_key(encryption_key)?;
     let ciphertext = parse_ciphertext(&ct_data, ek.nn(), "ciphertext data")?;
+    if factor == 0 {
+        // omul rejects a zero scalar (it isn't in the multiplicative group), but a
+        // zero weight is a legitimate request: return a fresh encryption of zero
+        return Ok(encrypt_msg(&ek, &MsgType::Int(0))?.to_str_radix(36));
+    }
     let fac = Integer::zero() + factor; // can't create from<i64> but can add it to zero
     let mult_ciphertext = multiply_ciphertext(&ek, &ciphertext, fac)?;
     Ok(mult_ciphertext.to_str_radix(36))
 }
 
 fn multiply_ciphertext(ek: &EncryptionKey, ciphertext: &Ciphertext, factor: Integer) -> Result<Ciphertext, String> {
-    let Ok(mult_ciphertext) = ek.omul(&factor, ciphertext) else { return Err("Failed to multipy".to_string()) };
+    let Ok(mult_ciphertext) = ek.omul(&factor, ciphertext) else { return Err("Failed to multiply".to_string()) };
     Ok(mult_ciphertext)
 }
 
@@ -436,6 +441,21 @@ mod tests {
             too_many.insert(i.to_string(), "1".to_string());
         }
         assert_eq!(pal_add_array(ek_data, too_many).unwrap_err(), "Too many ciphertexts");
+        Ok(())
+    }
+
+    #[test]
+    fn multiply_by_zero() -> Result<(), String> {
+        // Regression test for L1: a zero scalar used to throw "Failed to multipy"
+        // because omul rejects it; it must return an encryption of zero instead.
+        let (ek_data, dk_data) = cached_key_data()?;
+        let ek = validate_encryption_key(ek_data.clone())?;
+        let dk = validate_decryption_key(dk_data)?;
+
+        let ct = encrypt_msg(&ek, &MsgType::Int(1234))?.to_str_radix(36);
+        let zero_ct_data = pal_multiply(ek_data, ct, 0)?;
+        let Some(zero_ct) = Integer::from_str_radix(&zero_ct_data, 36) else { return Err("Bad zero ciphertext".to_string()) };
+        assert_eq!(decrypt_ciphertext(&dk, &zero_ct)?, "0");
         Ok(())
     }
 

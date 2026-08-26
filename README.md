@@ -21,20 +21,22 @@ This repository is part of the [BFI-funded APERTURE project](https://github.com/
 
 ## Installation
 
-Build and install the extension:
+Build and install the extension (always use a release build in production -- debug builds are drastically slower, e.g. key generation takes 10+ minutes instead of ~1):
 
 ```bash
-cargo build
-sudo -E path/to/cargo php install
+cargo build --release
+sudo -E path/to/cargo php install --release
 ```
 
-Or copy the pre-built shared object directly:
+Or copy the built shared object into place directly:
 
 ```bash
-cp ./target/debug/libpaillier_php.so /usr/lib/php/20240924/libpaillier_php.so
+sudo cp ./target/release/libpaillier_php.so /usr/lib/php/20240924/libpaillier_php.so
 ```
 
 You may also need to add `extension=libpaillier_php.so` to your php.ini although `cargo php install` should have done this.
+
+Pre-built binaries are no longer committed to the repository (a checked-in binary can't be verified against the source). Each CI run on `main` uploads a release-build `libpaillier_php.so` with a SHA-256 checksum as a workflow artifact if you need a build you can trace to a commit.
 
 ## Data format
 

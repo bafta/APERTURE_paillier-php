@@ -74,7 +74,7 @@ fn validate_encryption_key(encryption_key_data: String) -> Result<EncryptionKey,
 
 fn encrypt_msg(ek: &EncryptionKey, msg: &MsgType) -> Result<Ciphertext, String> {
     let msg_data = match msg {
-        MsgType::Int(int_val) => Integer::from(*int_val as u32),
+        MsgType::Int(int_val) => Integer::zero() + *int_val, // can't create from<i64> but can add it to zero
         // TODO vvv Which string format do we want? vvv
         //MsgResultType::Str(str_val) => Integer::parse(str_val.as_bytes()).unwrap().complete(),
         MsgType::Str(str_val) => match Integer::from_str_radix(str_val, 36) {
@@ -346,6 +346,21 @@ mod tests {
         let mult_val = multiply_ciphertext(&ek, &enc_val, fac)?;
         let dec_val = decrypt_ciphertext(&dk, &mult_val)?;
         assert_eq!(plain_str, dec_val);
+        Ok(())
+    }
+
+    #[test]
+    fn encrypt_decrypt_beyond_u32() -> Result<(), String> {
+        // Regression test for C1: values outside 0..=u32::MAX were silently
+        // truncated by an `as u32` cast before encryption.
+        let (ek, dk) = test_keys()?;
+
+        for plain_val in [-1_i64, -1000000, (u32::MAX as i64) + 1, i64::MAX, i64::MIN] {
+            let plain_str = (Integer::zero() + plain_val).to_str_radix(36);
+            let enc_val = encrypt_msg(&ek, &MsgType::Int(plain_val))?;
+            let dec_val = decrypt_ciphertext(&dk, &enc_val)?;
+            assert_eq!(plain_str, dec_val, "round-trip failed for {plain_val}");
+        }
         Ok(())
     }
 

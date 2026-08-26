@@ -44,6 +44,15 @@ All keys, ciphertexts, and large numeric return values are represented as **base
 
 To prevent a single call tying up a CPU core with huge bignum arithmetic, inputs over a maximum size are rejected with an error before being parsed: keys and message strings are limited to 1,000 characters, ciphertexts to 2,000 characters, and arrays to 10,000 elements. The limits comfortably accommodate keys up to 4096 bits (a 4096-bit modulus is ~793 base-36 characters).
 
+## Security model
+
+**Ciphertexts are unauthenticated and malleable by design** -- malleability is exactly what makes the homomorphic operations work. This has consequences your application must handle:
+
+- **Anyone holding the encryption (public) key can construct a valid ciphertext of any value they choose.** No validation can detect this: a forged encryption of an attacker-chosen value is mathematically indistinguishable from an honest one. A homomorphic total is therefore only as trustworthy as the channel each input ciphertext arrived through. If integrity matters, authenticate ciphertexts at the application layer -- e.g. sign or HMAC each ciphertext (and its context: who submitted it, for which aggregation) and verify before including it in any computation.
+- **Never expose a decryption oracle.** Paillier is not CCA-secure. If an attacker can submit ciphertexts and observe decryptions (or even distinguishable errors), they can take an honest ciphertext, transform it homomorphically, submit the result, and recover the original plaintext. Only decrypt values whose provenance you trust, and don't reveal decryption results or errors to untrusted parties.
+- **What this extension does validate:** input sizes (above), and that every supplied ciphertext is a well-formed group element (in `(0, n²)` and coprime to `n²` for the key in use -- malformed values are rejected with a "Bad ..." error). This catches accidental corruption and ciphertexts paired with the wrong key, not deliberate forgery.
+- Decrypted values can be **negative** (a leading `-` on the base-36 string): plaintexts are interpreted in the signed range `(-n/2, n/2]`, so e.g. an encryption of -1 decrypts to `-1`, not `n - 1`.
+
 ## API
 
 ### Key management

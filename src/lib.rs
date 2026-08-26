@@ -38,8 +38,9 @@ pub fn pal_generate_keys() -> Result<HashMap<String, String>, &'static str> {
 }
 
 /// Extract the public parameters (n, g) from an encryption key for interop with other Paillier libraries.
+/// Prefer the named keys; the numeric indices are kept for backwards compatibility.
 /// @param string $encryption_key Base 36 encoded string containing the encryption key
-/// @return array [0 => g, 1 => n, 'g' -> g, 'n' => n]
+/// @return array [0 => n, 1 => g, 'n' => n, 'g' => g]
 #[php_function]
 pub fn pal_get_encryption_key_numbers(encryption_key: String) -> Result<HashMap<String, String>, String> {
     if encryption_key.len() > MAX_KEY_CHARS {

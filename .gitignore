@@ -1,1 +1,3 @@
 /target
+# Cached keypair used by the test suite (see src/lib.rs tests) — never commit keys
+/test_keys.local

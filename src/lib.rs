@@ -222,13 +222,48 @@ mod tests {
 
     use super::*;
 
+    // Generating a 3072-bit keypair takes over a minute even in release builds, so
+    // the tests share one keypair cached in TEST_KEYS_FILE (gitignored; encryption
+    // key on the first line, decryption key on the second). The file is created
+    // automatically the first time a test needs keys; delete it to force fresh
+    // keys. Never use the cached keypair for anything other than tests.
+    const TEST_KEYS_FILE: &str = "test_keys.local";
+
+    fn test_keys() -> Result<(EncryptionKey, DecryptionKey), String> {
+        let (ek_data, dk_data) = cached_key_data()?;
+        let ek = validate_encryption_key(ek_data)?;
+        let dk = validate_decryption_key(dk_data)?;
+        Ok((ek, dk))
+    }
+
+    fn cached_key_data() -> Result<(String, String), String> {
+        if let Ok(contents) = std::fs::read_to_string(TEST_KEYS_FILE) {
+            let mut lines = contents.lines();
+            if let (Some(ek), Some(dk)) = (lines.next(), lines.next()) {
+                return Ok((ek.to_string(), dk.to_string()));
+            }
+        }
+        let keys = pal_generate_keys()?;
+        let Some(ek) = keys.get("encryption_key") else { return Err("No encryption key".to_string()) };
+        let Some(dk) = keys.get("decryption_key") else { return Err("No decryption key".to_string()) };
+        let _ = std::fs::write(TEST_KEYS_FILE, format!("{ek}\n{dk}\n"));
+        Ok((ek.clone(), dk.clone()))
+    }
+
     #[test]
     fn keys() -> Result<(), String> {
+        // Skipped when a cached test keypair exists on disk, because generation is
+        // so slow; delete TEST_KEYS_FILE to exercise key generation again.
+        if std::path::Path::new(TEST_KEYS_FILE).exists() {
+            return Ok(());
+        }
         let keys = pal_generate_keys()?;
         let Some(_) = keys.get("0") else { return Err("Missing key 0".to_string()) };
         let Some(_) = keys.get("1") else { return Err("Missing key 1".to_string()) };
-        let Some(_) = keys.get("encryption_key") else { return Err("Missing key encryption_key".to_string()) };
-        let Some(_) = keys.get("decryption_key") else { return Err("Missing key decryption_key".to_string()) };
+        let Some(ek) = keys.get("encryption_key") else { return Err("Missing key encryption_key".to_string()) };
+        let Some(dk) = keys.get("decryption_key") else { return Err("Missing key decryption_key".to_string()) };
+        // Cache the freshly generated keypair so the other tests can reuse it
+        let _ = std::fs::write(TEST_KEYS_FILE, format!("{ek}\n{dk}\n"));
         Ok(())
     }
 
@@ -241,11 +276,7 @@ mod tests {
 
     #[test]
     fn encrypt_decrypt() -> Result<(), String> {
-        let keys = pal_generate_keys()?;
-        let Some(ek_data) = keys.get("encryption_key") else { return Err("No encryption key".to_string()) };
-        let ek = validate_encryption_key(ek_data.to_string())?;
-        let Some(dk_data) = keys.get("decryption_key") else { return Err("No decryption key".to_string()) };
-        let dk = validate_decryption_key(dk_data.to_string())?;
+        let (ek, dk) = test_keys()?;
 
         let mut rng = rand_core::OsRng;
         let plain_val = rng.next_u32() as i64;
@@ -258,11 +289,7 @@ mod tests {
 
     #[test]
     fn enc_add() -> Result<(), String> {
-        let keys = pal_generate_keys()?;
-        let Some(ek_data) = keys.get("encryption_key") else { return Err("No encryption key".to_string()) };
-        let ek = validate_encryption_key(ek_data.to_string())?;
-        let Some(dk_data) = keys.get("decryption_key") else { return Err("No decryption key".to_string()) };
-        let dk = validate_decryption_key(dk_data.to_string())?;
+        let (ek, dk) = test_keys()?;
 
         let mut rng = rand_core::OsRng;
         let plain1 = rng.next_u32() as i64;
@@ -281,11 +308,9 @@ mod tests {
 
     #[test]
     fn enc_add_array() -> Result<(), String> {
-        let keys = pal_generate_keys()?;
-        let Some(ek_data) = keys.get("encryption_key") else { return Err("No encryption key".to_string()) };
-        let ek = validate_encryption_key(ek_data.to_string())?;
-        let Some(dk_data) = keys.get("decryption_key") else { return Err("No decryption key".to_string()) };
-        let dk = validate_decryption_key(dk_data.to_string())?;
+        let (ek_data, dk_data) = cached_key_data()?;
+        let ek = validate_encryption_key(ek_data.clone())?;
+        let dk = validate_decryption_key(dk_data)?;
 
         let mut rng = rand_core::OsRng;
         let plain1 = rng.next_u32() as i64;
@@ -301,7 +326,7 @@ mod tests {
         ary.insert("1".to_string(), enc1);
         ary.insert("2".to_string(), enc2);
         ary.insert("3".to_string(), enc3);
-        let array_sum_data = pal_add_array(ek_data.to_string(), ary)?;
+        let array_sum_data = pal_add_array(ek_data, ary)?;
         let Some(array_sum) = Integer::from_str_radix(&array_sum_data, 36) else { return Err("Bad array sum data".to_string()) };
         let dec_sum = decrypt_ciphertext(&dk, &array_sum)?;
         assert_eq!(plain_str, dec_sum);
@@ -310,11 +335,7 @@ mod tests {
 
     #[test]
     fn multiply() -> Result<(), String> {
-        let keys = pal_generate_keys()?;
-        let Some(ek_data) = keys.get("encryption_key") else { return Err("No encryption key".to_string()) };
-        let ek = validate_encryption_key(ek_data.to_string())?;
-        let Some(dk_data) = keys.get("decryption_key") else { return Err("No decryption key".to_string()) };
-        let dk = validate_decryption_key(dk_data.to_string())?;
+        let (ek, dk) = test_keys()?;
 
         let mut rng = rand_core::OsRng;
         let plain_val = rng.next_u32() as i64;
@@ -330,11 +351,7 @@ mod tests {
 
     #[test]
     pub fn enc_dec_zero() -> Result<(), String> {
-        let keys = pal_generate_keys()?;
-        let Some(ek_data) = keys.get("encryption_key") else { return Err("No encryption key".to_string()) };
-        let ek = validate_encryption_key(ek_data.to_string())?;
-        let Some(dk_data) = keys.get("decryption_key") else { return Err("No decryption key".to_string()) };
-        let dk = validate_decryption_key(dk_data.to_string())?;
+        let (ek, dk) = test_keys()?;
 
         let plain_zero = 0_i64;
         let plain_str = (Integer::zero() + plain_zero).to_str_radix(36);

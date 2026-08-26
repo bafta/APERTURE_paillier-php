@@ -5,6 +5,7 @@ on:
     branches: [ "main" ]
   pull_request:
     branches: [ "main" ]
+  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
@@ -17,9 +18,11 @@ jobs:
     steps:
     - uses: actions/checkout@v6
     - name: Build
-      run: cargo build --release --verbose
+      run: cargo build --release --locked --verbose
     - name: Run tests
-      run: cargo test --release --verbose -- --test-threads=1
+      run: cargo test --release --locked --verbose -- --test-threads=1
+    - name: Audit dependencies against the RustSec advisory database
+      run: cargo install cargo-audit --locked && cargo audit
     - name: Checksum the extension
       run: sha256sum target/release/libpaillier_php.so | tee libpaillier_php.so.sha256
     - name: Upload extension artifact

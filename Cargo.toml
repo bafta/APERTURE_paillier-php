@@ -7,9 +7,10 @@ edition = "2024"
 crate-type = ["cdylib"]
 
 [dependencies]
-# TODO switch back to the main fast-paillier crate when they fix the build issue
-fast-paillier = {version = "0.3.2", features = ["backend-rug"], git = "https://github.com/bafta/fast-paillier"}
+# TODO switch back to the main fast-paillier crate when they fix the build issue (still broken as of 2026-08)
+# Pinned to an exact commit so the built crypto is answerable from this file alone (security review M2)
+fast-paillier = {version = "0.3.2", features = ["backend-rug"], git = "https://github.com/bafta/fast-paillier", rev = "beb2c448ec46b542a05e2cd512d602e0436b4e56"}
 rand_core = {version = "0.6.4", features = ["getrandom"]}
-ext-php-rs = "*"
+ext-php-rs = "0.14.2"
 
 [dev-dependencies]

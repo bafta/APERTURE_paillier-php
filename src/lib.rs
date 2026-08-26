@@ -13,6 +13,16 @@ pub enum MsgType {
     None
 }
 
+// Input size limits (security review C2). Parsing arbitrarily long base-36
+// strings into bignums and then doing modular arithmetic on them lets a single
+// call pin a CPU core for minutes, so reject oversized input before any bignum
+// is constructed. A 4096-bit modulus is ~793 base-36 chars, so these caps leave
+// generous headroom for any plausible key size.
+const MAX_KEY_CHARS: usize = 1000; // n, and also p||q which together are about the same size
+const MAX_CIPHERTEXT_CHARS: usize = 2000; // ciphertexts live in [0, n²), roughly twice the size of n
+const MAX_MSG_CHARS: usize = 1000; // messages must be < n
+const MAX_ARRAY_ELEMENTS: usize = 10_000;
+
 /// Generate a random Paillier keypair.
 /// @return array [0 => encryption_key, 1 => decryption_key, 'encryption_key' -> encryption_key, 'decryption_key' => decryption_key]
 #[php_function]
@@ -32,6 +42,9 @@ pub fn pal_generate_keys() -> Result<HashMap<String, String>, &'static str> {
 /// @return array [0 => g, 1 => n, 'g' -> g, 'n' => n]
 #[php_function]
 pub fn pal_get_encryption_key_numbers(encryption_key: String) -> Result<HashMap<String, String>, String> {
+    if encryption_key.len() > MAX_KEY_CHARS {
+        return Err("Encryption key too long".to_string());
+    }
     let Some(n) = Integer::from_str_radix(&encryption_key, 36) else { return Err("Bad encryption key data".to_string()) };
     let g: Integer = n.clone() + 1; // As best I can tell this is a standard optimisation that fast_paillier uses
     let mut numbers = HashMap::new();
@@ -59,6 +72,9 @@ pub fn pal_encrypt(encryption_key: String, msg: MsgType) -> Result<String, Strin
 #[php_function]
 pub fn pal_encrypt_array(encryption_key: String, msgs: HashMap<String, MsgType>) -> Result<HashMap<String, String>, String> {
     let ek = validate_encryption_key(encryption_key)?;
+    if msgs.len() > MAX_ARRAY_ELEMENTS {
+        return Err("Too many messages".to_string());
+    }
     let mut encrypted: HashMap<String, String> = HashMap::new();
     for (key, msg) in msgs.iter() {
         encrypted.insert(key.clone(), (encrypt_msg(&ek, msg)?).to_str_radix(36));
@@ -68,6 +84,9 @@ pub fn pal_encrypt_array(encryption_key: String, msgs: HashMap<String, MsgType>)
 }
 
 fn validate_encryption_key(encryption_key_data: String) -> Result<EncryptionKey, String> {
+    if encryption_key_data.len() > MAX_KEY_CHARS {
+        return Err("Encryption key too long".to_string());
+    }
     let Some(n) = Integer::from_str_radix(&encryption_key_data, 36) else { return Err("Bad encryption key data".to_string()) };
     Ok(EncryptionKey::from_n(n))
 }
@@ -77,9 +96,14 @@ fn encrypt_msg(ek: &EncryptionKey, msg: &MsgType) -> Result<Ciphertext, String> 
         MsgType::Int(int_val) => Integer::zero() + *int_val, // can't create from<i64> but can add it to zero
         // TODO vvv Which string format do we want? vvv
         //MsgResultType::Str(str_val) => Integer::parse(str_val.as_bytes()).unwrap().complete(),
-        MsgType::Str(str_val) => match Integer::from_str_radix(str_val, 36) {
-            Some(int) => int,
-            None => return Err("Bad message data".to_string()),
+        MsgType::Str(str_val) => {
+            if str_val.len() > MAX_MSG_CHARS {
+                return Err("Message too long".to_string());
+            }
+            match Integer::from_str_radix(str_val, 36) {
+                Some(int) => int,
+                None => return Err("Bad message data".to_string()),
+            }
         },
         MsgType::None => return Err("Bad type".to_string()),
     };
@@ -94,7 +118,7 @@ fn encrypt_msg(ek: &EncryptionKey, msg: &MsgType) -> Result<Ciphertext, String> 
 #[php_function]
 pub fn pal_decrypt(decryption_key_data: String, ct_data: String) -> Result<String, String> {
     let dk = validate_decryption_key(decryption_key_data)?;
-    let Some(ciphertext) = Ciphertext::from_str_radix(&ct_data, 36) else { return Err("Bad ciphertext data".to_string()) };
+    let ciphertext = parse_ciphertext(&ct_data, "ciphertext data")?;
     decrypt_ciphertext(&dk, &ciphertext)
 }
 
@@ -105,9 +129,12 @@ pub fn pal_decrypt(decryption_key_data: String, ct_data: String) -> Result<Strin
 #[php_function]
 pub fn pal_decrypt_array(decryption_key_data: String, ciphertext_data: HashMap<String, String>) -> Result<HashMap<String, String>, String> {
     let dk = validate_decryption_key(decryption_key_data)?;
+    if ciphertext_data.len() > MAX_ARRAY_ELEMENTS {
+        return Err("Too many ciphertexts".to_string());
+    }
     let mut decrypted: HashMap<String, String> = HashMap::new();
     for (key, ct_data) in ciphertext_data.iter() {
-        let Some(ciphertext) = Ciphertext::from_str_radix(ct_data, 36) else { return Err(format!("Bad ciphertext_data[{}]", key)) };
+        let ciphertext = parse_ciphertext(ct_data, &format!("ciphertext_data[{}]", key))?;
         decrypted.insert(key.clone(), decrypt_ciphertext(&dk, &ciphertext)?);
     }
 
@@ -115,6 +142,9 @@ pub fn pal_decrypt_array(decryption_key_data: String, ciphertext_data: HashMap<S
 }
 
 fn validate_decryption_key(decryption_key_data: String) -> Result<DecryptionKey, String> {
+    if decryption_key_data.len() > MAX_KEY_CHARS {
+        return Err("Decryption key too long".to_string());
+    }
     let pq: Vec<&str> = decryption_key_data.split("||").collect();
     if pq.len() != 2 {
         return Err("Bad decryption key data".to_string());
@@ -123,6 +153,14 @@ fn validate_decryption_key(decryption_key_data: String) -> Result<DecryptionKey,
     let Some(q) = Integer::from_str_radix(pq[1], 36) else { return Err("Bad decryption key data (q)".to_string()) };
     let Ok(dk) = DecryptionKey::from_primes(p, q) else { return Err("Failed to recreate decryption key".to_string()) };
     Ok(dk)
+}
+
+fn parse_ciphertext(ct_data: &str, label: &str) -> Result<Ciphertext, String> {
+    if ct_data.len() > MAX_CIPHERTEXT_CHARS {
+        return Err(format!("Too long {}", label));
+    }
+    let Some(ciphertext) = Ciphertext::from_str_radix(ct_data, 36) else { return Err(format!("Bad {}", label)) };
+    Ok(ciphertext)
 }
 
 fn decrypt_ciphertext(dk: &DecryptionKey, ciphertext: &Ciphertext) -> Result<String, String> {
@@ -138,8 +176,8 @@ fn decrypt_ciphertext(dk: &DecryptionKey, ciphertext: &Ciphertext) -> Result<Str
 #[php_function]
 pub fn pal_add(encryption_key: String, ct1_data: String, ct2_data: String) -> Result<String, String> {
     let ek = validate_encryption_key(encryption_key)?;
-    let Some(ciphertext1) = Ciphertext::from_str_radix(&ct1_data, 36) else { return Err("Bad ct1_data".to_string()) };
-    let Some(ciphertext2) = Ciphertext::from_str_radix(&ct2_data, 36) else { return Err("Bad ct2_data".to_string()) };
+    let ciphertext1 = parse_ciphertext(&ct1_data, "ct1_data")?;
+    let ciphertext2 = parse_ciphertext(&ct2_data, "ct2_data")?;
     let sum = add_ciphertexts(&ek, &ciphertext1, &ciphertext2)?;
     Ok(sum.to_str_radix(36))
 }
@@ -154,10 +192,13 @@ pub fn pal_add_array(encryption_key: String, ciphertext_data: HashMap<String, St
     if ciphertext_data.is_empty() {
         return Err("Nothing to add".to_string());
     }
+    if ciphertext_data.len() > MAX_ARRAY_ELEMENTS {
+        return Err("Too many ciphertexts".to_string());
+    }
 
     let mut enc_total: Option<Ciphertext> = None;
     for (_, ct_data) in ciphertext_data.iter() {
-        let Some(ciphertext) = Ciphertext::from_str_radix(ct_data, 36) else { return Err("Bad ciphertext data".to_string()) };
+        let ciphertext = parse_ciphertext(ct_data, "ciphertext data")?;
         match enc_total {
             Some(curr_total) => enc_total = Some(add_ciphertexts(&ek, &curr_total, &ciphertext)?),
             None => enc_total = Some(ciphertext),
@@ -183,7 +224,7 @@ fn add_ciphertexts(ek: &EncryptionKey, ciphertext1: &Ciphertext, ciphertext2: &C
 #[php_function]
 pub fn pal_multiply(encryption_key: String, ct_data: String, factor: i64) -> Result<String, String> {
     let ek = validate_encryption_key(encryption_key)?;
-    let Some(ciphertext) = Ciphertext::from_str_radix(&ct_data, 36) else { return Err("Bad ciphertext data".to_string()) };
+    let ciphertext = parse_ciphertext(&ct_data, "ciphertext data")?;
     let fac = Integer::zero() + factor; // can't create from<i64> but can add it to zero
     let mult_ciphertext = multiply_ciphertext(&ek, &ciphertext, fac)?;
     Ok(mult_ciphertext.to_str_radix(36))
@@ -361,6 +402,30 @@ mod tests {
             let dec_val = decrypt_ciphertext(&dk, &enc_val)?;
             assert_eq!(plain_str, dec_val, "round-trip failed for {plain_val}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn oversized_inputs_rejected() -> Result<(), String> {
+        // Regression test for C2: oversized inputs must be rejected before any
+        // bignum is built, otherwise a single call can pin a core for minutes.
+        let (ek_data, _) = cached_key_data()?;
+        let ek = validate_encryption_key(ek_data.clone())?;
+        let long_key = "z".repeat(MAX_KEY_CHARS + 1);
+        let long_ct = "z".repeat(MAX_CIPHERTEXT_CHARS + 1);
+        let long_msg = "z".repeat(MAX_MSG_CHARS + 1);
+
+        assert_eq!(validate_encryption_key(long_key.clone()).unwrap_err(), "Encryption key too long");
+        assert_eq!(validate_decryption_key(long_key.clone()).err(), Some("Decryption key too long".to_string()));
+        assert_eq!(pal_get_encryption_key_numbers(long_key).unwrap_err(), "Encryption key too long");
+        assert_eq!(parse_ciphertext(&long_ct, "ciphertext data").unwrap_err(), "Too long ciphertext data");
+        assert_eq!(encrypt_msg(&ek, &MsgType::Str(long_msg)).unwrap_err(), "Message too long");
+
+        let mut too_many = HashMap::new();
+        for i in 0..(MAX_ARRAY_ELEMENTS + 1) {
+            too_many.insert(i.to_string(), "1".to_string());
+        }
+        assert_eq!(pal_add_array(ek_data, too_many).unwrap_err(), "Too many ciphertexts");
         Ok(())
     }
 

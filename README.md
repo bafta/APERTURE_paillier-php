@@ -40,6 +40,10 @@ You may also need to add `extension=libpaillier_php.so` to your php.ini although
 
 All keys, ciphertexts, and large numeric return values are represented as **base-36 encoded strings**.
 
+### Input size limits
+
+To prevent a single call tying up a CPU core with huge bignum arithmetic, inputs over a maximum size are rejected with an error before being parsed: keys and message strings are limited to 1,000 characters, ciphertexts to 2,000 characters, and arrays to 10,000 elements. The limits comfortably accommodate keys up to 4096 bits (a 4096-bit modulus is ~793 base-36 characters).
+
 ## API
 
 ### Key management

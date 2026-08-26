@@ -55,6 +55,15 @@ To prevent a single call tying up a CPU core with huge bignum arithmetic, inputs
 - **What this extension does validate:** input sizes (above), and that every supplied ciphertext is a well-formed group element (in `(0, n²)` and coprime to `n²` for the key in use -- malformed values are rejected with a "Bad ..." error). This catches accidental corruption and ciphertexts paired with the wrong key, not deliberate forgery.
 - Decrypted values can be **negative** (a leading `-` on the base-36 string): plaintexts are interpreted in the signed range `(-n/2, n/2]`, so e.g. an encryption of -1 decrypts to `-1`, not `n - 1`.
 
+### Handling the decryption key
+
+The decryption key is an ordinary PHP string containing the prime factors of the modulus (`p||q`, base-36). Anyone who obtains it can decrypt everything ever encrypted under the corresponding encryption key, and neither PHP nor this extension zeroizes it from memory. Treat it like any other high-value secret:
+
+- Load it from a secrets manager or tightly-permissioned config at the point of use -- never hard-code it or commit it to version control.
+- Keep it out of anything that persists or is visible elsewhere: logs, exception messages and stack traces (beware exception handlers that dump function arguments), `var_dump`/debug output, APM/error-reporting services, and core dumps.
+- Don't send it to processes that only encrypt or aggregate: only the component that actually decrypts needs it. `pal_add`, `pal_add_array` and `pal_multiply` operate with the *encryption* key.
+- Be aware that PHP may keep copies of the string in memory (copy-on-write values, opcache, swapped pages) for the lifetime of the worker; on shared or untrusted hosts, run decryption in its own isolated service.
+
 ## API
 
 ### Key management

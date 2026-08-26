@@ -118,7 +118,7 @@ fn encrypt_msg(ek: &EncryptionKey, msg: &MsgType) -> Result<Ciphertext, String> 
 #[php_function]
 pub fn pal_decrypt(decryption_key_data: String, ct_data: String) -> Result<String, String> {
     let dk = validate_decryption_key(decryption_key_data)?;
-    let ciphertext = parse_ciphertext(&ct_data, "ciphertext data")?;
+    let ciphertext = parse_ciphertext(&ct_data, dk.encryption_key().nn(), "ciphertext data")?;
     decrypt_ciphertext(&dk, &ciphertext)
 }
 
@@ -134,7 +134,7 @@ pub fn pal_decrypt_array(decryption_key_data: String, ciphertext_data: HashMap<S
     }
     let mut decrypted: HashMap<String, String> = HashMap::new();
     for (key, ct_data) in ciphertext_data.iter() {
-        let ciphertext = parse_ciphertext(ct_data, &format!("ciphertext_data[{}]", key))?;
+        let ciphertext = parse_ciphertext(ct_data, dk.encryption_key().nn(), &format!("ciphertext_data[{}]", key))?;
         decrypted.insert(key.clone(), decrypt_ciphertext(&dk, &ciphertext)?);
     }
 
@@ -155,11 +155,20 @@ fn validate_decryption_key(decryption_key_data: String) -> Result<DecryptionKey,
     Ok(dk)
 }
 
-fn parse_ciphertext(ct_data: &str, label: &str) -> Result<Ciphertext, String> {
+fn parse_ciphertext(ct_data: &str, nn: &Integer, label: &str) -> Result<Ciphertext, String> {
     if ct_data.len() > MAX_CIPHERTEXT_CHARS {
         return Err(format!("Too long {}", label));
     }
     let Some(ciphertext) = Ciphertext::from_str_radix(ct_data, 36) else { return Err(format!("Bad {}", label)) };
+    // Well-formed ciphertexts are units of Z*_n²: in (0, n²) and coprime to n².
+    // fast-paillier checks this in oadd/omul/decrypt too, but checking here means
+    // every entry point rejects malformed values up front with a clear error
+    // (notably the first element of pal_add_array, which never goes through
+    // oadd). NB this cannot detect a forged encryption of an attacker-chosen
+    // value - see "Security model" in the README.
+    if !ciphertext.in_mult_group_of(nn) {
+        return Err(format!("Bad {}", label));
+    }
     Ok(ciphertext)
 }
 
@@ -176,8 +185,8 @@ fn decrypt_ciphertext(dk: &DecryptionKey, ciphertext: &Ciphertext) -> Result<Str
 #[php_function]
 pub fn pal_add(encryption_key: String, ct1_data: String, ct2_data: String) -> Result<String, String> {
     let ek = validate_encryption_key(encryption_key)?;
-    let ciphertext1 = parse_ciphertext(&ct1_data, "ct1_data")?;
-    let ciphertext2 = parse_ciphertext(&ct2_data, "ct2_data")?;
+    let ciphertext1 = parse_ciphertext(&ct1_data, ek.nn(), "ct1_data")?;
+    let ciphertext2 = parse_ciphertext(&ct2_data, ek.nn(), "ct2_data")?;
     let sum = add_ciphertexts(&ek, &ciphertext1, &ciphertext2)?;
     Ok(sum.to_str_radix(36))
 }
@@ -198,7 +207,7 @@ pub fn pal_add_array(encryption_key: String, ciphertext_data: HashMap<String, St
 
     let mut enc_total: Option<Ciphertext> = None;
     for (_, ct_data) in ciphertext_data.iter() {
-        let ciphertext = parse_ciphertext(ct_data, "ciphertext data")?;
+        let ciphertext = parse_ciphertext(ct_data, ek.nn(), "ciphertext data")?;
         match enc_total {
             Some(curr_total) => enc_total = Some(add_ciphertexts(&ek, &curr_total, &ciphertext)?),
             None => enc_total = Some(ciphertext),
@@ -224,7 +233,7 @@ fn add_ciphertexts(ek: &EncryptionKey, ciphertext1: &Ciphertext, ciphertext2: &C
 #[php_function]
 pub fn pal_multiply(encryption_key: String, ct_data: String, factor: i64) -> Result<String, String> {
     let ek = validate_encryption_key(encryption_key)?;
-    let ciphertext = parse_ciphertext(&ct_data, "ciphertext data")?;
+    let ciphertext = parse_ciphertext(&ct_data, ek.nn(), "ciphertext data")?;
     let fac = Integer::zero() + factor; // can't create from<i64> but can add it to zero
     let mult_ciphertext = multiply_ciphertext(&ek, &ciphertext, fac)?;
     Ok(mult_ciphertext.to_str_radix(36))
@@ -418,7 +427,7 @@ mod tests {
         assert_eq!(validate_encryption_key(long_key.clone()).unwrap_err(), "Encryption key too long");
         assert_eq!(validate_decryption_key(long_key.clone()).err(), Some("Decryption key too long".to_string()));
         assert_eq!(pal_get_encryption_key_numbers(long_key).unwrap_err(), "Encryption key too long");
-        assert_eq!(parse_ciphertext(&long_ct, "ciphertext data").unwrap_err(), "Too long ciphertext data");
+        assert_eq!(parse_ciphertext(&long_ct, ek.nn(), "ciphertext data").unwrap_err(), "Too long ciphertext data");
         assert_eq!(encrypt_msg(&ek, &MsgType::Str(long_msg)).unwrap_err(), "Message too long");
 
         let mut too_many = HashMap::new();
@@ -426,6 +435,27 @@ mod tests {
             too_many.insert(i.to_string(), "1".to_string());
         }
         assert_eq!(pal_add_array(ek_data, too_many).unwrap_err(), "Too many ciphertexts");
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_ciphertexts_rejected() -> Result<(), String> {
+        // Regression test for H1: values that are not units of Z*_n² must be
+        // rejected at every entry point, with a uniform error message.
+        let (ek_data, dk_data) = cached_key_data()?;
+        let ek = validate_encryption_key(ek_data.clone())?;
+        let nn_str = ek.nn().to_str_radix(36);
+
+        // Zero, negatives, and values >= n² are not group elements
+        for bad in ["0", "-5", nn_str.as_str()] {
+            assert_eq!(parse_ciphertext(bad, ek.nn(), "ciphertext data").unwrap_err(), "Bad ciphertext data");
+        }
+        assert_eq!(pal_decrypt(dk_data, "0".to_string()).unwrap_err(), "Bad ciphertext data");
+        // The first element of pal_add_array previously bypassed validation
+        // entirely because it was never passed through oadd
+        let mut single = HashMap::new();
+        single.insert("0".to_string(), "0".to_string());
+        assert_eq!(pal_add_array(ek_data, single).unwrap_err(), "Bad ciphertext data");
         Ok(())
     }
 

@@ -66,7 +66,6 @@ The decryption key travels as a base-36 `p||q` string. It will land in PHP varia
 
 - **L1 — `pal_multiply` by scalar `0` throws** `"Failed to multipy"` (confirmed live) instead of returning an encryption of zero. A legitimate zero weight in an aggregation crashes the request. Handle `factor == 0` explicitly.
 - **L2 — Decryption can return a leading-minus base-36 string** (e.g. `pal_multiply(ct,-1)` → `-2s…`, confirmed live). Downstream base-36 parsers that don't expect `-` may break or misparse. Document the signed output, or normalize into `[0, n)`.
-- **L3 — Stray untracked file on disk:** `target/debug/.claude/settings.local.json` (grants `Bash(sudo:*)`) exists in the working tree. It is *not* committed and is already covered by the `/target` rule in `.gitignore` (`git check-ignore` confirms), so no gitignore change is needed. Delete it from disk if unwanted; no repo impact.
 - **L4 — CI gaps** (`.github/workflows/rust.yml`): no `clippy`, no `cargo audit`, no release build. Add them.
 - **L5 — Minor error-oracle surface:** distinct messages (`"Failed to decrypt"` vs `"Bad ciphertext data"` vs per-index errors in `pal_decrypt_array`) reveal which validation stage failed. Low impact for Paillier but worth a uniform error if these are exposed to untrusted callers.
 - **Resolved:** the `INT always returns 0` note from commit `142d59e` no longer applies — decryption now returns a base-36 `String` (commit `5207464`).

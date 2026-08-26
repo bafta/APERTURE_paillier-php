@@ -66,8 +66,9 @@ function pal_generate_keys(): array
 
 /**
  * Extract the public parameters (n, g) from an encryption key for interop with other Paillier libraries.
+ * Prefer the named keys ('n', 'g'); the numeric indices are kept for backwards compatibility.
  * @param string $encryption_key The encryption key (base-36 encoded)
- * @return array [0 => g, 1 => n, 'g' -> g, 'n' => n]
+ * @return array [0 => n, 1 => g, 'n' => n, 'g' => g]
  */
 function pal_get_encryption_key_numbers(string $encryption_key): array
 ```

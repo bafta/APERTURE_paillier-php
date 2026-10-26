@@ -74,7 +74,13 @@ fn validate_encryption_key(encryption_key_data: String) -> Result<EncryptionKey,
 
 fn encrypt_msg(ek: &EncryptionKey, msg: &MsgType) -> Result<Ciphertext, String> {
     let msg_data = match msg {
-        MsgType::Int(int_val) => Integer::from(*int_val as u32),
+        MsgType::Int(int_val) => {
+            // We only deal with positive answers and need a lot of headroom for packing so limit to u32
+            if *int_val < 0_i64 || *int_val > u32::MAX as i64 {
+                return Err("Input out of bounds".to_string());
+            }
+            Integer::from(*int_val as u32)
+        },
         // TODO vvv Which string format do we want? vvv
         //MsgResultType::Str(str_val) => Integer::parse(str_val.as_bytes()).unwrap().complete(),
         MsgType::Str(str_val) => match Integer::from_str_radix(str_val, 36) {
